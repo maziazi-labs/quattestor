@@ -58,6 +58,14 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: contracts/solana
+      - name: Install Solana CLI
+        run: |
+          sh -c "$(curl -sSfL https://release.anza.xyz/v4.1.2/install)"
+          echo "$HOME/.local/share/solana/install/active_release/bin" >> "$GITHUB_PATH"
+      # The test embeds target/deploy/solana.so with include_bytes!, so build the SBF program first.
+      - name: Build the on-chain program
+        run: cargo build-sbf
+        working-directory: contracts/solana
       - run: cargo test
         working-directory: contracts/solana
 
