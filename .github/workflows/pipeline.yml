@@ -1,0 +1,82 @@
+name: CI
+
+on:
+  pull_request:
+    branches: [main]
+    paths-ignore:
+      - '**.md'
+      - 'docs/**'
+      - '.gitignore'
+  push:
+    branches: [main]
+    paths-ignore:
+      - '**.md'
+      - 'docs/**'
+      - '.gitignore'
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+jobs:
+  secrets:
+    uses: maziazi-labs/ci-templates/.github/workflows/secret-scan.yml@v1
+
+  # TypeScript packages and services (packages/*, services/*): `tsc` build of the pnpm workspace.
+  typescript:
+    uses: maziazi-labs/ci-templates/.github/workflows/ci-universal.yml@v1
+    with:
+      container-image: mirror.gcr.io/library/node:22-bookworm-slim
+      test-command: |
+        npm install -g pnpm@10
+        pnpm install --frozen-lockfile
+        pnpm build
+
+  evm:
+    name: evm (forge test)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: foundry-rs/foundry-toolchain@v1
+        with:
+          version: stable
+      - run: forge test -vv
+        working-directory: contracts/evm
+
+  solana:
+    name: solana (cargo test)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      # rust-toolchain.toml in contracts/solana pins the compiler; rustup installs it on first use.
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: contracts/solana
+      - name: Install Solana CLI
+        run: |
+          sh -c "$(curl -sSfL https://release.anza.xyz/v4.1.2/install)"
+          echo "$HOME/.local/share/solana/install/active_release/bin" >> "$GITHUB_PATH"
+      # The test embeds target/deploy/solana.so with include_bytes!, so build the SBF program first.
+      - name: Build the on-chain program
+        run: cargo build-sbf
+        working-directory: contracts/solana
+      - run: cargo test
+        working-directory: contracts/solana
+
+  cardano:
+    name: cardano (aiken check)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: aiken-lang/setup-aiken@v1
+        with:
+          version: v1.1.24
+      - run: aiken check
+        working-directory: contracts/cardano
